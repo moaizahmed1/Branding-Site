@@ -8,9 +8,11 @@ import { neon } from "@neondatabase/serverless";
  * Submission store.
  *
  * With DATABASE_URL set (Neon / Vercel Postgres) enquiries are stored in
- * Postgres — required on serverless hosting such as Vercel, where the
- * filesystem is ephemeral. Without it, they persist to a JSON file
- * (`.data/submissions.json`, override with DATA_DIR) for local development.
+ * Postgres. The schema comes from db/migrations (run `npm run migrate`).
+ * Without DATABASE_URL, enquiries persist to a JSON file
+ * (`.data/submissions.json`, override with DATA_DIR) for LOCAL DEVELOPMENT
+ * ONLY: in production a missing DATABASE_URL throws instead of silently
+ * writing to an ephemeral filesystem.
  * The rest of the app only calls `list`, `get`, `add`, `update` and `remove`.
  */
 
@@ -148,46 +150,26 @@ const toSubmission = (r: Row): Submission => ({
 });
 
 let sqlClient: ReturnType<typeof neon> | undefined;
-let ready: Promise<unknown> | undefined;
 
-/** Lazily connects and creates the table on first use. */
-async function db() {
+function db() {
   sqlClient ??= neon(process.env.DATABASE_URL!);
-  const sql = sqlClient;
-  ready ??= sql`
-    CREATE TABLE IF NOT EXISTS submissions (
-      id          uuid PRIMARY KEY,
-      created_at  timestamptz NOT NULL DEFAULT now(),
-      name        text NOT NULL,
-      email       text NOT NULL,
-      position    text NOT NULL DEFAULT '',
-      level       text NOT NULL DEFAULT '',
-      interest    text NOT NULL DEFAULT '',
-      message     text NOT NULL DEFAULT '',
-      status      text NOT NULL DEFAULT 'new',
-      notes       text NOT NULL DEFAULT ''
-    )`.catch((e) => {
-    ready = undefined;
-    throw e;
-  });
-  await ready;
-  return sql;
+  return sqlClient;
 }
 
 async function pgList(): Promise<Submission[]> {
-  const sql = await db();
+  const sql = db();
   const rows = (await sql`SELECT * FROM submissions ORDER BY created_at DESC`) as Row[];
   return rows.map(toSubmission);
 }
 
 async function pgGet(id: string): Promise<Submission | undefined> {
-  const sql = await db();
-  const rows = (await sql`SELECT * FROM submissions WHERE id::text = ${id}`) as Row[];
+  const sql = db();
+  const rows = (await sql`SELECT * FROM submissions WHERE id = ${id}::uuid`) as Row[];
   return rows[0] && toSubmission(rows[0]);
 }
 
 async function pgAdd(i: NewSubmission): Promise<Submission> {
-  const sql = await db();
+  const sql = db();
   const rows = (await sql`
     INSERT INTO submissions (id, name, email, position, level, interest, message)
     VALUES (${randomUUID()}, ${i.name}, ${i.email}, ${i.position}, ${i.level}, ${i.interest}, ${i.message})
@@ -199,29 +181,58 @@ async function pgUpdate(
   id: string,
   patch: Partial<Pick<Submission, "status" | "notes">>,
 ): Promise<Submission | undefined> {
-  const sql = await db();
+  const sql = db();
   const rows = (await sql`
     UPDATE submissions
     SET status = COALESCE(${patch.status ?? null}, status),
         notes  = COALESCE(${patch.notes ?? null}, notes)
-    WHERE id::text = ${id}
+    WHERE id = ${id}::uuid
     RETURNING *`) as Row[];
   return rows[0] && toSubmission(rows[0]);
 }
 
 async function pgRemove(id: string): Promise<boolean> {
-  const sql = await db();
-  const rows = (await sql`DELETE FROM submissions WHERE id::text = ${id} RETURNING id`) as unknown[];
+  const sql = db();
+  const rows = (await sql`DELETE FROM submissions WHERE id = ${id}::uuid RETURNING id`) as unknown[];
   return rows.length > 0;
 }
 
 /* ---------- Public API ---------- */
 
-const usePg = Boolean(process.env.DATABASE_URL);
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const isUuid = (v: unknown): v is string => typeof v === "string" && UUID.test(v);
 
-export const list = (): Promise<Submission[]> => (usePg ? pgList() : fileList());
-export const get = (id: string) => (usePg ? pgGet(id) : fileGet(id));
-export const add = (i: NewSubmission) => (usePg ? pgAdd(i) : fileAdd(i));
-export const update = (id: string, patch: Partial<Pick<Submission, "status" | "notes">>) =>
-  usePg ? pgUpdate(id, patch) : fileUpdate(id, patch);
-export const remove = (id: string) => (usePg ? pgRemove(id) : fileRemove(id));
+/** Postgres when DATABASE_URL is set; the JSON file only outside production. */
+function backend(): "pg" | "file" {
+  if (process.env.DATABASE_URL) return "pg";
+  if (process.env.NODE_ENV === "production") {
+    throw new Error("DATABASE_URL is required in production (the JSON file store is for local development only).");
+  }
+  return "file";
+}
+
+export async function list(): Promise<Submission[]> {
+  return backend() === "pg" ? pgList() : fileList();
+}
+
+export async function get(id: string): Promise<Submission | undefined> {
+  if (!isUuid(id)) return undefined;
+  return backend() === "pg" ? pgGet(id) : fileGet(id);
+}
+
+export async function add(i: NewSubmission): Promise<Submission> {
+  return backend() === "pg" ? pgAdd(i) : fileAdd(i);
+}
+
+export async function update(
+  id: string,
+  patch: Partial<Pick<Submission, "status" | "notes">>,
+): Promise<Submission | undefined> {
+  if (!isUuid(id)) return undefined;
+  return backend() === "pg" ? pgUpdate(id, patch) : fileUpdate(id, patch);
+}
+
+export async function remove(id: string): Promise<boolean> {
+  if (!isUuid(id)) return false;
+  return backend() === "pg" ? pgRemove(id) : fileRemove(id);
+}

@@ -48,7 +48,17 @@ export async function POST(request: Request) {
     level: levels.includes(level) ? level : "",
     interest: interests.includes(interest) ? interest : "General enquiry",
   };
-  await add(saved);
+  try {
+    await add(saved);
+  } catch (e) {
+    // Name and code only: driver errors can echo query parameters (PII).
+    const err = e as { name?: string; code?: string };
+    console.error(`[contact] could not save enquiry (${err.name ?? "Error"}${err.code ? ` ${err.code}` : ""})`);
+    return NextResponse.json(
+      { error: "Sorry, we couldn't send your message. Please try again in a moment." },
+      { status: 500 },
+    );
+  }
 
   // The enquiry is already saved; the email is best-effort and never fails the request.
   await notify({
