@@ -106,9 +106,20 @@ describe("ADMIN_SESSION_VERSION validation", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
   });
 
-  it("rejects '2.0' and '' in production: the admin area stays locked, naming the variable but not the value", async () => {
+  it("treats an empty ADMIN_SESSION_VERSION as unset (default \"1\"), even in production", async () => {
     vi.stubEnv("NODE_ENV", "production");
-    for (const bad of ["2.0", "", "a b", "x".repeat(33), "v2!"]) {
+    process.env.ADMIN_SESSION_VERSION = "";
+    const a = await fresh();
+    expect(a.adminConfigured()).toBe(true);
+    await a.createSession();
+    expect(jar.get(COOKIE)!.split(".")[1]).toBe("1");
+    expect(await a.isAdmin()).toBe(true);
+    vi.unstubAllEnvs();
+  });
+
+  it("rejects '2.0' and other bad values in production: the admin area stays locked, naming the variable but not the value", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    for (const bad of ["2.0", " ", "a b", "x".repeat(33), "v2!"]) {
       process.env.ADMIN_SESSION_VERSION = bad;
       const a = await fresh();
       expect(a.adminConfigured()).toBe(false);

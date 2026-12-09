@@ -9,7 +9,7 @@ import { redirect } from "next/navigation";
  * Set in the environment:
  *   ADMIN_PASSWORD        the password you log in with
  *   ADMIN_SESSION_SECRET  a long random string used to sign the session cookie
- *   ADMIN_SESSION_VERSION optional (default "1"). Change it to sign every
+ *   ADMIN_SESSION_VERSION optional (default "1"; empty counts as unset). Change it to sign every
  *                         existing session out at once.
  *
  * If either is missing the admin area stays locked (nobody can log in). In production it also
@@ -37,7 +37,7 @@ function warnOnce(message: string) {
 /** The session version, or null if ADMIN_SESSION_VERSION is set to something unusable. */
 function readSessionVersion(): string | null {
   const raw = process.env.ADMIN_SESSION_VERSION;
-  if (raw === undefined) return "1";
+  if (raw === undefined || raw === "") return "1"; // empty counts as unset (hosts often keep blank variables)
   return SESSION_VERSION.test(raw) ? raw : null;
 }
 

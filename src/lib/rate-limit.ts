@@ -16,6 +16,11 @@ export type LimitOptions = {
   windowSeconds: number;
   /** If the store errors, allow the request (default). Set false to block instead. */
   failOpen?: boolean;
+  /**
+   * "memory" forces the per-instance in-memory limiter even when Upstash is configured. Use it for
+   * public, noisy endpoints so they never spend the Redis quota that admin login depends on.
+   */
+  store?: "memory";
 };
 
 export type LimitResult = { success: boolean; retryAfterSeconds: number };
@@ -102,8 +107,9 @@ function memoryPeek(key: string, max: number, windowSeconds: number): LimitResul
 /** Count one hit against `key` and report whether it is within the limit. */
 export async function limit(
   key: string,
-  { max, windowSeconds, failOpen = true }: LimitOptions,
+  { max, windowSeconds, failOpen = true, store }: LimitOptions,
 ): Promise<LimitResult> {
+  if (store === "memory") return memory(key, max, windowSeconds);
   warnOnce();
   if (!hasUpstash) return memory(key, max, windowSeconds);
   try {
@@ -126,8 +132,9 @@ export async function limit(
  */
 export async function peek(
   key: string,
-  { max, windowSeconds, failOpen = true }: LimitOptions,
+  { max, windowSeconds, failOpen = true, store }: LimitOptions,
 ): Promise<LimitResult> {
+  if (store === "memory") return memoryPeek(key, max, windowSeconds);
   warnOnce();
   if (!hasUpstash) return memoryPeek(key, max, windowSeconds);
   try {
@@ -145,8 +152,8 @@ export async function peek(
 }
 
 /** Forget everything counted against `key` (e.g. after a successful login). Never throws. */
-export async function reset(key: string, { max, windowSeconds }: LimitOptions): Promise<void> {
-  if (!hasUpstash) {
+export async function reset(key: string, { max, windowSeconds, store }: LimitOptions): Promise<void> {
+  if (store === "memory" || !hasUpstash) {
     hits.delete(key);
     return;
   }

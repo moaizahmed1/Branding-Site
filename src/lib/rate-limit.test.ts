@@ -157,6 +157,20 @@ describe("Upstash backend", () => {
     await expect(reset("a", opts)).resolves.toBeUndefined();
   });
 
+  it('store: "memory" bypasses Upstash entirely (limit, peek and reset) and never warns', async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    const mem = { ...opts, store: "memory" as const };
+    const { limit, peek, reset } = await load();
+    for (let i = 0; i < 3; i++) expect((await limit("m", mem)).success).toBe(true);
+    expect((await limit("m", mem)).success).toBe(false);
+    expect((await peek("m", mem)).success).toBe(false);
+    expect(up.used.size).toBe(0); // nothing reached the fake Redis
+    await reset("m", mem);
+    expect((await peek("m", mem)).success).toBe(true);
+    up.fail = true; // a down Redis does not affect memory-only callers
+    expect((await limit("m2", mem)).success).toBe(true);
+  });
+
   it("logs store errors by type only", async () => {
     const { limit } = await load();
     up.fail = true;

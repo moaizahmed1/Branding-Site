@@ -8,7 +8,8 @@ const noIndex = { "X-Robots-Tag": "noindex" };
 
 /** Receives browser CSP violation reports (see `report-uri` in next.config.ts). Not linked anywhere. */
 export async function POST(request: Request) {
-  const rl = await limit(`csp:${getClientIp(request.headers)}`, { max: 30, windowSeconds: 60 });
+  // Memory only: this public endpoint must never spend the Upstash quota that admin login needs.
+  const rl = await limit(`csp:${getClientIp(request.headers)}`, { max: 30, windowSeconds: 60, store: "memory" });
   if (!rl.success) {
     return new Response(null, {
       status: 429,
