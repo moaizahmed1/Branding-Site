@@ -11,6 +11,7 @@ const post = (body: unknown) =>
 
 beforeEach(() => {
   vi.resetModules();
+  vi.unstubAllEnvs();
   create.mockReset().mockResolvedValue({ url: "https://checkout.stripe.com/c/pay/cs_test_1" });
   list.mockReset().mockResolvedValue({ data: [{ id: "price_123" }] });
   vi.stubEnv("NEXT_PUBLIC_SITE_URL", "http://localhost:3000");
@@ -42,6 +43,25 @@ describe("POST /api/checkout", () => {
     expect(p.client_reference_id).toMatch(/^[0-9a-f-]{36}$/);
     expect(p.custom_fields[0]).toMatchObject({ key: "player_name", optional: true });
     expect(list).toHaveBeenCalledWith(expect.objectContaining({ lookup_keys: ["blueprint_elite_monthly"] }));
+  });
+
+  it("in Vercel production never uses VERCEL_URL: needs NEXT_PUBLIC_SITE_URL or the production domain", async () => {
+    vi.stubEnv("NEXT_PUBLIC_SITE_URL", "");
+    vi.stubEnv("VERCEL_ENV", "production");
+    vi.stubEnv("VERCEL_URL", "my-app-abc.vercel.app");
+    vi.stubEnv("VERCEL_PROJECT_PRODUCTION_URL", "");
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const { POST } = await import("./route");
+    expect((await POST(post({ plan: "blueprint" }))).status).toBe(500);
+    expect(create).not.toHaveBeenCalled();
+
+    vi.stubEnv("VERCEL_PROJECT_PRODUCTION_URL", "www.example.com");
+    await POST(post({ plan: "blueprint" }));
+    expect(create.mock.calls[0][0].success_url).toMatch(/^https:\/\/www\.example\.com\//);
+
+    vi.stubEnv("NEXT_PUBLIC_SITE_URL", "https://blueprintxi.com/");
+    await POST(post({ plan: "blueprint" }));
+    expect(create.mock.calls[1][0].cancel_url).toBe("https://blueprintxi.com/#packages");
   });
 
   it("one-off plans create a customer", async () => {

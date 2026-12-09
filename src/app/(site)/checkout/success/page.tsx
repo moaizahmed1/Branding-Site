@@ -11,6 +11,13 @@ export const metadata: Metadata = {
 };
 export const dynamic = "force-dynamic";
 
+// This page only: the second "How it works" step (index 1) is worded for after payment. Matched by position.
+const FOOTAGE_STEP = 1;
+const FOOTAGE_OVERRIDE = {
+  title: "We'll collect your footage",
+  body: "We'll email you within 24 hours to collect your match footage.",
+};
+
 const SESSION_ID = /^cs_(test|live)_[A-Za-z0-9]{10,200}$/;
 
 type State = { kind: "invalid" } | { kind: "paid" | "pending"; planName?: string };
@@ -68,12 +75,10 @@ export default async function SuccessPage({ searchParams }: { searchParams: Prom
                   <li key={step.title} className="flex gap-4">
                     <span className="text-step">{String(i + 1).padStart(2, "0")}</span>
                     <span>
-                      <strong className="block font-medium">{step.title}</strong>
-                      <span className="text-muted">
-                        {step.title === "Submit Your Footage"
-                          ? "We'll email you within 24 hours to collect your match footage."
-                          : step.body}
-                      </span>
+                      <strong className="block font-medium">
+                        {i === FOOTAGE_STEP ? FOOTAGE_OVERRIDE.title : step.title}
+                      </strong>
+                      <span className="text-muted">{i === FOOTAGE_STEP ? FOOTAGE_OVERRIDE.body : step.body}</span>
                     </span>
                   </li>
                 ))}
