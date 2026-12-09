@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 import { adminUrl, notify } from "@/lib/notify";
 import { add } from "@/lib/submissions";
 import { getClientIp, limit } from "@/lib/rate-limit";
@@ -21,7 +21,7 @@ export async function POST(request: Request) {
   // Honeypot: real users never fill this hidden field. Pretend success to bots.
   if (clean(body.website, 200)) return NextResponse.json({ ok: true });
 
-  const rl = await limit(`contact:${getClientIp(request)}`, { max: 5, windowSeconds: 600 });
+  const rl = await limit(`contact:${getClientIp(request.headers)}`, { max: 5, windowSeconds: 600 });
   if (!rl.success) {
     return NextResponse.json(
       { error: "Too many messages — please try again in a few minutes." },
@@ -60,23 +60,26 @@ export async function POST(request: Request) {
     );
   }
 
-  // The enquiry is already saved; the email is best-effort and never fails the request.
-  await notify({
-    subject: `New enquiry: ${saved.interest} from ${saved.name}`,
-    replyTo: saved.email,
-    text: [
-      `Name: ${saved.name}`,
-      `Email: ${saved.email}`,
-      `Interested in: ${saved.interest}`,
-      `Position: ${saved.position || "-"}`,
-      `Level: ${saved.level || "-"}`,
-      "",
-      "Message:",
-      saved.message || "-",
-      "",
-      adminUrl() ? `View in admin: ${adminUrl()}` : "",
-    ].join("\n"),
-  });
+  // The enquiry is already saved. Email after the response so the visitor never waits on Resend;
+  // notify() never throws, and a failure is logged with a counter.
+  after(() =>
+    notify({
+      subject: `New enquiry: ${saved.interest} from ${saved.name}`,
+      replyTo: saved.email,
+      text: [
+        `Name: ${saved.name}`,
+        `Email: ${saved.email}`,
+        `Interested in: ${saved.interest}`,
+        `Position: ${saved.position || "-"}`,
+        `Level: ${saved.level || "-"}`,
+        "",
+        "Message:",
+        saved.message || "-",
+        "",
+        adminUrl() ? `View in admin: ${adminUrl()}` : "",
+      ].join("\n"),
+    }),
+  );
 
   return NextResponse.json({ ok: true });
 }

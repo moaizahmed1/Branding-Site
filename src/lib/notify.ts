@@ -12,6 +12,9 @@ const API = "https://api.resend.com/emails";
 const oneLine = (v: string) => v.replace(/[\u0000-\u001f\u007f]+/g, " ").trim();
 
 let warned = false;
+// Per-process failure count, included in every failure log line so a burst is easy to spot in Vercel logs.
+let failures = 0;
+const logFailure = (reason: string) => console.error(`[notify] send failed (#${++failures} since this instance started): ${reason}`);
 
 export type Notification = {
   subject: string;
@@ -46,11 +49,11 @@ export async function notify({ subject, text, replyTo }: Notification): Promise<
       }),
       signal: AbortSignal.timeout(5000),
     });
-    if (!res.ok) console.error(`[notify] Resend responded ${res.status}`);
+    if (!res.ok) logFailure(`Resend responded ${res.status}`);
     return res.ok;
   } catch (e) {
-    // Log the error type only: messages can echo request details.
-    console.error(`[notify] send failed (${e instanceof Error ? e.name : "unknown"})`);
+    // Error type only: messages can echo request details.
+    logFailure(e instanceof Error && (e.name === "TimeoutError" || e.name === "AbortError") ? "timed out" : "network error");
     return false;
   }
 }

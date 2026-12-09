@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // A minimal in-memory cookie jar standing in for next/headers.
 const jar = new Map<string, string>();
@@ -92,5 +92,119 @@ describe("session cookie", () => {
     await createSession();
     process.env.ADMIN_SESSION_SECRET = "x".repeat(48);
     expect(await isAdmin()).toBe(false);
+  });
+});
+
+// Fresh module per test so warn-once state starts clean.
+const fresh = async () => {
+  vi.resetModules();
+  return import("./admin-auth");
+};
+
+describe("ADMIN_SESSION_VERSION validation", () => {
+  beforeEach(() => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+
+  it("rejects '2.0' and '' in production: the admin area stays locked, naming the variable but not the value", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    for (const bad of ["2.0", "", "a b", "x".repeat(33), "v2!"]) {
+      process.env.ADMIN_SESSION_VERSION = bad;
+      const a = await fresh();
+      expect(a.adminConfigured()).toBe(false);
+      expect(a.passwordMatches("correct horse")).toBe(false);
+      expect(await a.isAdmin()).toBe(false);
+    }
+    const logged = vi.mocked(console.error).mock.calls.flat().join(" ");
+    expect(logged).toContain("ADMIN_SESSION_VERSION");
+    expect(logged).not.toContain("2.0");
+    vi.unstubAllEnvs();
+  });
+
+  it("in development an invalid version falls back to '1' with a warning, and sessions still work", async () => {
+    vi.stubEnv("NODE_ENV", "development");
+    process.env.ADMIN_SESSION_VERSION = "2.0";
+    vi.mocked(console.error).mockClear();
+    const a = await fresh();
+    expect(a.adminConfigured()).toBe(true);
+    await a.createSession();
+    expect(jar.get(COOKIE)!.split(".")).toHaveLength(3);
+    expect(jar.get(COOKIE)!.split(".")[1]).toBe("1");
+    expect(await a.isAdmin()).toBe(true);
+    expect(vi.mocked(console.error).mock.calls.flat().join(" ")).toContain("ADMIN_SESSION_VERSION");
+    vi.unstubAllEnvs();
+  });
+
+  it("'v2' and '2' work end to end (createSession then isAdmin), and are bound to the session", async () => {
+    for (const good of ["v2", "2", "a_b-C", "x".repeat(32)]) {
+      process.env.ADMIN_SESSION_VERSION = good;
+      const a = await fresh();
+      expect(a.adminConfigured()).toBe(true);
+      await a.createSession();
+      expect(jar.get(COOKIE)!.split(".")[1]).toBe(good);
+      expect(await a.isAdmin()).toBe(true);
+    }
+  });
+});
+
+describe("weak or placeholder secrets in production", () => {
+  const strongSecret = "k".repeat(40);
+  beforeEach(() => {
+    vi.stubEnv("NODE_ENV", "production");
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    process.env.ADMIN_PASSWORD = "a-long-enough-password";
+    process.env.ADMIN_SESSION_SECRET = strongSecret;
+  });
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("accepts a strong password and secret", async () => {
+    expect((await fresh()).adminConfigured()).toBe(true);
+  });
+
+  it("rejects a secret shorter than 32 characters", async () => {
+    process.env.ADMIN_SESSION_SECRET = "k".repeat(31);
+    expect((await fresh()).adminConfigured()).toBe(false);
+    process.env.ADMIN_SESSION_SECRET = "k".repeat(32);
+    expect((await fresh()).adminConfigured()).toBe(true);
+  });
+
+  it("rejects a password shorter than 12 characters", async () => {
+    process.env.ADMIN_PASSWORD = "elevenchars";
+    expect((await fresh()).adminConfigured()).toBe(false);
+    process.env.ADMIN_PASSWORD = "twelvechars!";
+    expect((await fresh()).adminConfigured()).toBe(true);
+  });
+
+  it("rejects the .env.example placeholders, equal or as a prefix, for either variable", async () => {
+    for (const bad of ["change-me", "change-me-to-a-long-random-string", "Change-Me-please-do-it-now-1234", "change-me" + "x".repeat(40)]) {
+      process.env.ADMIN_SESSION_SECRET = bad.length >= 32 ? bad : bad + "x".repeat(32);
+      process.env.ADMIN_PASSWORD = "a-long-enough-password";
+      expect((await fresh()).adminConfigured()).toBe(false);
+      process.env.ADMIN_SESSION_SECRET = strongSecret;
+      process.env.ADMIN_PASSWORD = bad.length >= 12 ? bad : bad + "-padding-padding";
+      expect((await fresh()).adminConfigured()).toBe(false);
+    }
+  });
+
+  it("locks login completely and logs ONE warning that never contains the values", async () => {
+    process.env.ADMIN_PASSWORD = "short";
+    process.env.ADMIN_SESSION_SECRET = "change-me-to-a-long-random-string";
+    vi.mocked(console.error).mockClear();
+    const a = await fresh();
+    for (let i = 0; i < 5; i++) expect(a.adminConfigured()).toBe(false);
+    expect(a.passwordMatches("short")).toBe(false);
+    const lines = vi.mocked(console.error).mock.calls.map((c) => String(c[0]));
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain("ADMIN_PASSWORD");
+    expect(lines[0]).toContain("ADMIN_SESSION_SECRET");
+    expect(lines[0]).not.toContain("short");
+    expect(lines[0]).not.toContain("change-me-to-a-long-random-string");
+  });
+
+  it("does not apply the length and placeholder rules outside production", async () => {
+    vi.stubEnv("NODE_ENV", "development");
+    process.env.ADMIN_PASSWORD = "change-me";
+    process.env.ADMIN_SESSION_SECRET = "change-me-to-a-long-random-string";
+    expect((await fresh()).adminConfigured()).toBe(true);
   });
 });

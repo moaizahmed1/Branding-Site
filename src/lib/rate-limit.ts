@@ -84,6 +84,19 @@ function memory(key: string, max: number, windowSeconds: number): LimitResult {
   return { success: true, retryAfterSeconds: 0 };
 }
 
+/** Number of keys held by the in-memory fallback (for tests). */
+export const memoryKeyCount = () => hits.size;
+
+function memoryPeek(key: string, max: number, windowSeconds: number): LimitResult {
+  const now = Date.now();
+  const windowMs = windowSeconds * 1000;
+  const times = (hits.get(key)?.times ?? []).filter((t) => now - t < windowMs);
+  if (times.length >= max) {
+    return { success: false, retryAfterSeconds: Math.max(Math.ceil((times[0] + windowMs - now) / 1000), 1) };
+  }
+  return { success: true, retryAfterSeconds: 0 };
+}
+
 /* ---------- Public API ---------- */
 
 /** Count one hit against `key` and report whether it is within the limit. */
@@ -108,7 +121,46 @@ export async function limit(
 }
 
 /**
- * Best-effort client IP.
+ * Report whether `key` still has budget WITHOUT consuming any. Used where only
+ * some outcomes (e.g. failed logins) should count. Same failOpen semantics as `limit`.
+ */
+export async function peek(
+  key: string,
+  { max, windowSeconds, failOpen = true }: LimitOptions,
+): Promise<LimitResult> {
+  warnOnce();
+  if (!hasUpstash) return memoryPeek(key, max, windowSeconds);
+  try {
+    const r = await upstash(max, windowSeconds).getRemaining(key);
+    return {
+      success: r.remaining > 0,
+      retryAfterSeconds: r.remaining > 0 ? 0 : Math.max(Math.ceil((r.reset - Date.now()) / 1000), 1),
+    };
+  } catch (e) {
+    console.error(`[rate-limit] store error (${e instanceof Error ? e.name : "unknown"})`);
+    return failOpen
+      ? { success: true, retryAfterSeconds: 0 }
+      : { success: false, retryAfterSeconds: windowSeconds };
+  }
+}
+
+/** Forget everything counted against `key` (e.g. after a successful login). Never throws. */
+export async function reset(key: string, { max, windowSeconds }: LimitOptions): Promise<void> {
+  if (!hasUpstash) {
+    hits.delete(key);
+    return;
+  }
+  try {
+    await upstash(max, windowSeconds).resetUsedTokens(key);
+  } catch (e) {
+    console.error(`[rate-limit] reset failed (${e instanceof Error ? e.name : "unknown"})`);
+  }
+}
+
+let warnedNoIp = false;
+
+/**
+ * Best-effort client IP from request headers.
  *
  * Trust assumption: in production we only believe headers the hosting platform
  * sets itself. On Vercel, `x-vercel-forwarded-for` and `x-real-ip` carry the
@@ -116,14 +168,21 @@ export async function limit(
  * them). `x-forwarded-for` can carry client-supplied hops on other hosts, so it
  * is used only outside production. Self-hosting behind your own proxy? Make
  * the proxy set `x-real-ip` and strip any client-sent copy.
+ *
+ * With no trusted header in production this returns "unknown" (one shared
+ * bucket, strict but safe) and warns once per process.
  */
-export function getClientIp(request: Request): string {
-  const h = request.headers;
-  const platform = h.get("x-vercel-forwarded-for") ?? h.get("x-real-ip");
+export function getClientIp(headers: Headers): string {
+  const platform = headers.get("x-vercel-forwarded-for") ?? headers.get("x-real-ip");
   if (platform) return platform.split(",")[0].trim();
   if (process.env.NODE_ENV !== "production") {
-    const xff = h.get("x-forwarded-for")?.split(",")[0]?.trim();
+    const xff = headers.get("x-forwarded-for")?.split(",")[0]?.trim();
     if (xff) return xff;
+  } else if (!warnedNoIp) {
+    warnedNoIp = true;
+    console.warn(
+      "[rate-limit] No trusted client-IP header (x-vercel-forwarded-for / x-real-ip) on a production request: all such clients share one rate-limit bucket.",
+    );
   }
   return "unknown";
 }
