@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { adminUrl, notify } from "@/lib/notify";
 import { add } from "@/lib/submissions";
+import { getClientIp, limit } from "@/lib/rate-limit";
 import { levels, positions } from "@/lib/content";
 import { interests } from "@/lib/interests";
 
@@ -8,17 +9,6 @@ export const runtime = "nodejs";
 
 const clean = (v: unknown, max: number) =>
   typeof v === "string" ? v.trim().slice(0, max) : "";
-
-// Tiny in-memory limiter: 5 submissions / 10 min / IP. Replace with a shared
-// store (Redis etc.) if you run more than one server instance.
-const hits = new Map<string, number[]>();
-function limited(ip: string) {
-  const now = Date.now();
-  const recent = (hits.get(ip) ?? []).filter((t) => now - t < 10 * 60_000);
-  recent.push(now);
-  hits.set(ip, recent);
-  return recent.length > 5;
-}
 
 export async function POST(request: Request) {
   let body: Record<string, unknown>;
@@ -31,11 +21,11 @@ export async function POST(request: Request) {
   // Honeypot: real users never fill this hidden field. Pretend success to bots.
   if (clean(body.website, 200)) return NextResponse.json({ ok: true });
 
-  const ip = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ?? "unknown";
-  if (limited(ip)) {
+  const rl = await limit(`contact:${getClientIp(request)}`, { max: 5, windowSeconds: 600 });
+  if (!rl.success) {
     return NextResponse.json(
       { error: "Too many messages — please try again in a few minutes." },
-      { status: 429 },
+      { status: 429, headers: { "Retry-After": String(rl.retryAfterSeconds) } },
     );
   }
 
