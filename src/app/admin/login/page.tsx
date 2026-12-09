@@ -7,10 +7,11 @@ import { adminConfigured, isAdmin } from "@/lib/admin-auth";
 export default async function LoginPage({
   searchParams,
 }: {
-  searchParams: Promise<{ error?: string }>;
+  searchParams: Promise<{ error?: string; retry?: string }>;
 }) {
   if (await isAdmin()) redirect("/admin");
-  const { error } = await searchParams;
+  const { error, retry } = await searchParams;
+  const minutes = Math.min(Math.max(Number.parseInt(retry ?? "", 10) || 15, 1), 60);
   const configured = adminConfigured();
 
   return (
@@ -56,7 +57,9 @@ export default async function LoginPage({
               <p role="alert" className="text-sm text-[#f08a7e]">
                 {error === "config"
                   ? "The admin area isn't configured."
-                  : "Incorrect password."}
+                  : error === "rate"
+                    ? `Too many attempts. Please try again in about ${minutes} minute${minutes === 1 ? "" : "s"}.`
+                    : "Incorrect password."}
               </p>
             )}
             <Button type="submit" full className="py-[15px]">

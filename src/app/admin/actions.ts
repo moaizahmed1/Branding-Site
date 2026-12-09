@@ -1,5 +1,6 @@
 "use server";
 
+import { headers } from "next/headers";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import {
@@ -9,6 +10,7 @@ import {
   passwordMatches,
   requireAdmin,
 } from "@/lib/admin-auth";
+import { getClientIp, limit } from "@/lib/rate-limit";
 import { remove, STATUSES, update, type Status } from "@/lib/submissions";
 
 /** Only ever redirect back into /admin (guards against open redirects). */
@@ -19,12 +21,22 @@ function safeReturn(value: FormDataEntryValue | null) {
 
 export async function login(formData: FormData) {
   if (!adminConfigured()) redirect("/admin/login?error=config");
-  const password = String(formData.get("password") ?? "");
-  if (!passwordMatches(password)) {
-    // Slow down guessing.
-    await new Promise((r) => setTimeout(r, 800));
-    redirect("/admin/login?error=1");
+
+  // Per-IP limit plus a global ceiling, so distributed guessing is slowed too.
+  // Fail closed: if the limiter store is down, don't allow unlimited guesses.
+  const ip = getClientIp(new Request("http://x", { headers: await headers() }));
+  const window = { windowSeconds: 15 * 60, failOpen: false };
+  const [perIp, global] = await Promise.all([
+    limit(`login:ip:${ip}`, { max: 5, ...window }),
+    limit("login:global", { max: 30, ...window }),
+  ]);
+  if (!perIp.success || !global.success) {
+    const retry = Math.max(perIp.retryAfterSeconds, global.retryAfterSeconds);
+    redirect(`/admin/login?error=rate&retry=${Math.ceil(retry / 60)}`);
   }
+
+  const password = String(formData.get("password") ?? "");
+  if (!passwordMatches(password)) redirect("/admin/login?error=1");
   await createSession();
   redirect("/admin");
 }
