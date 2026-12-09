@@ -1,6 +1,6 @@
 import type Stripe from "stripe";
 import { getPlan } from "@/lib/plans";
-import type { NewOrder, OrderOp, OrderStore } from "@/lib/orders";
+import type { NewOrder, OrderOp, OrderStatus, OrderStore } from "@/lib/orders";
 
 /**
  * Pure webhook logic: Stripe event in, order change out. No signature checking (the route does that),
@@ -15,7 +15,14 @@ export type EventResult = {
   notification?: OwnerNotification;
 };
 
-export type EventDeps = { store: OrderStore };
+export type EventDeps = {
+  store: OrderStore;
+  /**
+   * Ask Stripe what state a just-paid order is really in (refunded / past due / canceled), so events that arrived
+   * BEFORE the order existed (and matched nothing) are not lost. Throws on Stripe errors: the webhook then 500s and retries.
+   */
+  reconcile: (order: NewOrder) => Promise<OrderStatus>;
+};
 
 const ignored: EventResult = { outcome: "ignored" };
 
@@ -87,7 +94,8 @@ export async function handleStripeEvent(event: Stripe.Event, deps: EventDeps): P
       // Unpaid (e.g. delayed method still pending) or not ours: nothing to record. Not marked processed,
       // so a later async_payment_succeeded for the same session is still handled.
       if (!order) return ignored;
-      return apply(deps, event, { kind: "upsert", order });
+      const status = await deps.reconcile(order);
+      return apply(deps, event, { kind: "upsert", order: { ...order, status } });
     }
     case "invoice.paid": {
       const sub = subscriptionOfInvoice(event.data.object);
@@ -113,6 +121,18 @@ export async function handleStripeEvent(event: Stripe.Event, deps: EventDeps): P
       const pi = idOf(charge.payment_intent);
       if (!charge.refunded || !pi) return ignored; // partial refunds don't change the order status
       return apply(deps, event, { kind: "refunded", paymentIntentId: pi });
+    }
+    case "charge.dispute.created": {
+      const d = event.data.object;
+      const r = await apply(deps, event, { kind: "note" });
+      if (r.outcome === "duplicate") return r;
+      return {
+        outcome: "order_updated",
+        notification: {
+          subject: `Payment dispute opened (${gbp(d.amount, d.currency)})`,
+          text: `A customer disputed a payment of ${gbp(d.amount, d.currency)}. Reason: ${d.reason}. Respond in the Stripe dashboard before the deadline.`,
+        },
+      };
     }
     case "checkout.session.async_payment_failed":
       console.warn("[stripe] async payment failed"); // no order; no payload (PII)

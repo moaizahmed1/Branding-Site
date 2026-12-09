@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import type Stripe from "stripe";
 import { getPlan, priceIdFor } from "@/lib/plans";
 import { stripe } from "@/lib/stripe";
-import { requireEnv } from "@/lib/env";
+import { siteUrl } from "@/lib/env";
 import { getClientIp, limit } from "@/lib/rate-limit";
 
 export const runtime = "nodejs";
@@ -32,7 +32,7 @@ export async function POST(request: Request) {
 
   try {
     const s = stripe();
-    const site = requireEnv("NEXT_PUBLIC_SITE_URL").replace(/\/+$/, "");
+    const site = siteUrl();
     const price = await priceIdFor(s, plan);
     const params: Stripe.Checkout.SessionCreateParams = {
       mode: plan.mode,
@@ -53,7 +53,10 @@ export async function POST(request: Request) {
       ],
       ...(plan.mode === "subscription"
         ? { subscription_data: { metadata: { plan: plan.slug } } }
-        : { customer_creation: "always" as const }),
+        : {
+            customer_creation: "always" as const,
+            payment_intent_data: { metadata: { plan: plan.slug }, description: plan.name },
+          }),
     };
     const session = await s.checkout.sessions.create(params);
     if (!session.url) throw new Error("Stripe returned no checkout URL");

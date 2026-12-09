@@ -48,6 +48,14 @@ describe("POST /api/stripe/webhook", () => {
     expect(notify).toHaveBeenCalledWith(expect.objectContaining({ subject: expect.stringContaining("New order") }));
   });
 
+  it("emails the owner on charge.dispute.created", async () => {
+    const dispute = JSON.stringify({ id: "evt_d", object: "event", type: "charge.dispute.created", data: { object: { amount: 14900, currency: "gbp", reason: "fraudulent" } } });
+    const { POST } = await import("./route");
+    expect((await POST(req(dispute, sign(dispute)))).status).toBe(200);
+    await afters[0]();
+    expect(notify).toHaveBeenCalledWith(expect.objectContaining({ subject: expect.stringContaining("dispute") }));
+  });
+
   it("a replayed event returns 200 and sends no email", async () => {
     applyEvent.mockResolvedValue({ duplicate: true, orderCreated: false, changed: 0 });
     const { POST } = await import("./route");

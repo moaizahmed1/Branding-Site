@@ -42,6 +42,9 @@ export function Packages() {
                           {p.price}
                         </span>
                         <span className={cn("pt-1 text-sm", muted)}>{p.priceNote}</span>
+                        {"renewNote" in p && (
+                          <span className={cn("text-sm", muted)}>{p.renewNote}</span>
+                        )}
                       </p>
                     </div>
                     <div className="flex flex-col gap-2">

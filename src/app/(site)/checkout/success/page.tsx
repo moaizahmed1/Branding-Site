@@ -58,8 +58,7 @@ export default async function SuccessPage({ searchParams }: { searchParams: Prom
               <p className="text-eyebrow">Payment received</p>
               <h1 className="text-display">Thank you.</h1>
               <p className="text-muted">
-                {state.planName ? `${state.planName} is confirmed.` : "Your order is confirmed."} A receipt is on its way
-                to your email.
+                {state.planName ? `${state.planName} is confirmed.` : "Your order is confirmed."}
               </p>
             </div>
             <div className="flex flex-col gap-5 border-t border-line pt-8">
@@ -70,7 +69,11 @@ export default async function SuccessPage({ searchParams }: { searchParams: Prom
                     <span className="text-step">{String(i + 1).padStart(2, "0")}</span>
                     <span>
                       <strong className="block font-medium">{step.title}</strong>
-                      <span className="text-muted">{step.body}</span>
+                      <span className="text-muted">
+                        {step.title === "Submit Your Footage"
+                          ? "We'll email you within 24 hours to collect your match footage."
+                          : step.body}
+                      </span>
                     </span>
                   </li>
                 ))}

@@ -51,6 +51,17 @@ describe("POST /api/checkout", () => {
     expect(p.mode).toBe("payment");
     expect(p.customer_creation).toBe("always");
     expect(p.subscription_data).toBeUndefined();
+    expect(p.payment_intent_data).toEqual({ metadata: { plan: "blueprint" }, description: "The Blueprint" });
+  });
+
+  it("falls back to https://$VERCEL_URL when NEXT_PUBLIC_SITE_URL is unset", async () => {
+    vi.stubEnv("NEXT_PUBLIC_SITE_URL", "");
+    vi.stubEnv("VERCEL_URL", "my-app-abc.vercel.app");
+    const { POST } = await import("./route");
+    await POST(post({ plan: "blueprint" }));
+    const p = create.mock.calls[0][0];
+    expect(p.success_url).toBe("https://my-app-abc.vercel.app/checkout/success?session_id={CHECKOUT_SESSION_ID}");
+    expect(p.cancel_url).toBe("https://my-app-abc.vercel.app/#packages");
   });
 
   it("returns a generic 500 and logs only the error type/code", async () => {

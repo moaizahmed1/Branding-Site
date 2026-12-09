@@ -13,7 +13,7 @@ export type OrderStatus = "paid" | "active" | "past_due" | "canceled" | "refunde
 export type NewOrder = {
   plan: PlanSlug;
   mode: "payment" | "subscription";
-  status: "paid" | "active";
+  status: OrderStatus;
   stripeSessionId: string;
   stripeCustomerId: string | null;
   stripePaymentIntentId: string | null;
@@ -25,13 +25,15 @@ export type NewOrder = {
   playerName: string | null;
 };
 
-export type Order = Omit<NewOrder, "status"> & { id: string; createdAt: string; updatedAt: string; status: OrderStatus };
+export type Order = NewOrder & { id: string; createdAt: string; updatedAt: string };
 
 /** A change to apply for one Stripe event. */
 export type OrderOp =
   | { kind: "upsert"; order: NewOrder }
   | { kind: "subscription_status"; subscriptionId: string; status: "active" | "past_due" | "canceled" }
-  | { kind: "refunded"; paymentIntentId: string };
+  | { kind: "refunded"; paymentIntentId: string }
+  /** Only record that the event was handled (e.g. a dispute alert), so redelivery sends nothing twice. */
+  | { kind: "note" };
 
 export type ApplyResult = {
   /** The event had already been processed: nothing was changed. */
@@ -117,6 +119,8 @@ function opStatement(txn: Txn, op: OrderOp) {
               WHERE stripe_subscription_id = ${op.subscriptionId} RETURNING id`
         : txn`UPDATE orders SET status = ${op.status}, updated_at = now()
               WHERE stripe_subscription_id = ${op.subscriptionId} AND status IN ('active', 'past_due') RETURNING id`;
+    case "note":
+      return txn`SELECT 1 AS noted`;
     case "refunded":
       return txn`UPDATE orders SET status = 'refunded', updated_at = now()
                  WHERE stripe_payment_intent_id = ${op.paymentIntentId} RETURNING id`;

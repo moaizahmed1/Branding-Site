@@ -2,6 +2,7 @@
 // Usage: STRIPE_SECRET_KEY=sk_test_... npm run stripe:setup   (or put it in .env.local)
 import fs from "node:fs";
 import Stripe from "stripe";
+import { PLANS } from "./stripe-plans.mjs";
 
 // Load .env.local if present (no dependency); real env vars win.
 if (fs.existsSync(".env.local")) {
@@ -20,13 +21,6 @@ if (!key.startsWith("sk_test_")) {
   console.error("Refusing to run: STRIPE_SECRET_KEY is not a test-mode key (must start with sk_test_).");
   process.exit(1);
 }
-
-// Keep in step with src/lib/plans.ts and packages.plans in src/lib/content.ts.
-const PLANS = [
-  { slug: "blueprint", name: "The Blueprint", lookupKey: "blueprint_one_off", amount: 14900 },
-  { slug: "blueprint-plus", name: "Blueprint Plus", lookupKey: "blueprint_plus_one_off", amount: 29900 },
-  { slug: "blueprint-elite", name: "Blueprint Elite", lookupKey: "blueprint_elite_monthly", amount: 30000, interval: "month" },
-];
 
 const stripe = new Stripe(key);
 

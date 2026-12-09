@@ -4,6 +4,7 @@ import { requireEnv } from "@/lib/env";
 import { orderStore } from "@/lib/orders";
 import { handleStripeEvent } from "@/lib/stripe-events";
 import { notify } from "@/lib/notify";
+import { reconcileOrderStatus } from "@/lib/stripe-reconcile";
 
 export const runtime = "nodejs";
 
@@ -21,7 +22,7 @@ export async function POST(request: Request) {
   }
 
   try {
-    const result = await handleStripeEvent(event, { store: orderStore });
+    const result = await handleStripeEvent(event, { store: orderStore, reconcile: (o) => reconcileOrderStatus(stripe(), o) });
     console.log(`[stripe] ${event.type} -> ${result.outcome}`);
     // Owner email after the response; notify() never throws, and can never fail the webhook.
     if (result.notification) {

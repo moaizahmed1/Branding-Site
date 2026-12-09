@@ -103,6 +103,7 @@ export const packages = {
       name: "Blueprint Elite",
       price: "£300",
       priceNote: "per month",
+      renewNote: "Renews monthly until cancelled.",
       tagline: "Ongoing personalised development programme",
       intro:
         "A high-support programme for players seeking ongoing expert assessment, accountability and individual development support.",
@@ -115,7 +116,7 @@ export const packages = {
         { title: "Priority Support", body: "Scheduled opportunities to ask development-related questions between reviews." },
         { title: "Beyond The Blueprint", body: "Exclusive access to additional development opportunities such as 1-2-1 sessions, camps and trial events." },
       ],
-      cta: "Apply for Blueprint Elite",
+      cta: "Start Blueprint Elite",
       featured: false,
     },
   ],

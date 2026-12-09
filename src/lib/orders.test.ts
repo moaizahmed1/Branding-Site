@@ -1,6 +1,7 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { faults, neonMock, pool } from "../../test/neon-pg-shim";
-import type { NewOrder } from "@/lib/orders";
+import type Stripe from "stripe";
+import type { NewOrder, OrderStatus } from "@/lib/orders";
 
 vi.mock("@neondatabase/serverless", () => neonMock);
 
@@ -83,5 +84,56 @@ run("orders (real SQL)", () => {
     await orderStore.applyEvent({ id: "e3", type: "x" }, { kind: "subscription_status", subscriptionId: "sub_1", status: "canceled" });
     await orderStore.applyEvent({ id: "e4", type: "x" }, { kind: "subscription_status", subscriptionId: "sub_1", status: "active" });
     expect((await listOrders())[0].status).toBe("canceled");
+  });
+
+  describe("events that arrive before their order exists", () => {
+    const ev = (id: string, type: string, object: unknown) => ({ id, type, data: { object } }) as unknown as Stripe.Event;
+    const session = (over: Record<string, unknown>) => ({
+      id: "cs_test_ooo", payment_status: "paid", mode: "payment", amount_total: 14900, currency: "gbp",
+      metadata: { plan: "blueprint" }, customer: "cus_1", payment_intent: "pi_ooo", subscription: null,
+      customer_details: { email: "a@example.com", name: "A" }, ...over,
+    });
+    const subSession = session({ mode: "subscription", metadata: { plan: "blueprint-elite" }, amount_total: 30000, payment_intent: null, subscription: "sub_ooo" });
+    const invoice = { parent: { subscription_details: { subscription: "sub_ooo" } } };
+
+    async function deps(truth: OrderStatus) {
+      const { orderStore } = await import("@/lib/orders");
+      // "Stripe" says what the real state is when the order is created.
+      return { store: orderStore, reconcile: async () => truth };
+    }
+    const status = async () => (await pool!.query("SELECT status FROM orders")).rows[0].status;
+
+    it("refund before order: the order ends refunded, even after the refund is redelivered", async () => {
+      const { handleStripeEvent } = await import("@/lib/stripe-events");
+      const d = await deps("refunded");
+      const refund = ev("e_refund", "charge.refunded", { refunded: true, payment_intent: "pi_ooo" });
+      expect((await handleStripeEvent(refund, d)).outcome).toBe("no_matching_order");
+      await handleStripeEvent(ev("e_done", "checkout.session.completed", session({})), d);
+      expect(await status()).toBe("refunded");
+      expect((await handleStripeEvent(refund, d)).outcome).toBe("duplicate");
+      expect(await status()).toBe("refunded");
+    });
+
+    it("subscription.deleted before order: the order ends canceled, even after redelivery", async () => {
+      const { handleStripeEvent } = await import("@/lib/stripe-events");
+      const d = await deps("canceled");
+      const deleted = ev("e_del", "customer.subscription.deleted", { id: "sub_ooo" });
+      expect((await handleStripeEvent(deleted, d)).outcome).toBe("no_matching_order");
+      await handleStripeEvent(ev("e_done", "checkout.session.completed", subSession), d);
+      expect(await status()).toBe("canceled");
+      await handleStripeEvent(deleted, d);
+      expect(await status()).toBe("canceled");
+    });
+
+    it("invoice.payment_failed before order: the order ends past_due, even after redelivery", async () => {
+      const { handleStripeEvent } = await import("@/lib/stripe-events");
+      const d = await deps("past_due");
+      const failed = ev("e_fail", "invoice.payment_failed", invoice);
+      expect((await handleStripeEvent(failed, d)).outcome).toBe("no_matching_order");
+      await handleStripeEvent(ev("e_done", "checkout.session.completed", subSession), d);
+      expect(await status()).toBe("past_due");
+      await handleStripeEvent(failed, d);
+      expect(await status()).toBe("past_due");
+    });
   });
 });
