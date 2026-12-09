@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { adminUrl, notify } from "@/lib/notify";
 import { add } from "@/lib/submissions";
 import { levels, positions } from "@/lib/content";
 import { interests } from "@/lib/interests";
@@ -49,13 +50,32 @@ export async function POST(request: Request) {
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
     return NextResponse.json({ error: "Please enter a valid email." }, { status: 400 });
 
-  await add({
+  const saved = {
     name,
     email,
     message,
     position: positions.includes(position) ? position : "",
     level: levels.includes(level) ? level : "",
     interest: interests.includes(interest) ? interest : "General enquiry",
+  };
+  await add(saved);
+
+  // The enquiry is already saved; the email is best-effort and never fails the request.
+  await notify({
+    subject: `New enquiry: ${saved.interest} from ${saved.name}`,
+    replyTo: saved.email,
+    text: [
+      `Name: ${saved.name}`,
+      `Email: ${saved.email}`,
+      `Interested in: ${saved.interest}`,
+      `Position: ${saved.position || "-"}`,
+      `Level: ${saved.level || "-"}`,
+      "",
+      "Message:",
+      saved.message || "-",
+      "",
+      adminUrl() ? `View in admin: ${adminUrl()}` : "",
+    ].join("\n"),
   });
 
   return NextResponse.json({ ok: true });
