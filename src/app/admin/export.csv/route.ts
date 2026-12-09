@@ -1,13 +1,8 @@
+import { cell } from "@/lib/csv";
 import { isAdmin } from "@/lib/admin-auth";
 import { list, STATUS_LABEL } from "@/lib/submissions";
 
 export const dynamic = "force-dynamic";
-
-/** Neutralise spreadsheet formula injection and quote for CSV. */
-function cell(value: string) {
-  const safe = /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
-  return `"${safe.replace(/"/g, '""')}"`;
-}
 
 export async function GET() {
   if (!(await isAdmin())) return new Response("Unauthorized", { status: 401 });

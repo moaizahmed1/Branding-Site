@@ -1,8 +1,10 @@
+import Link from "next/link";
 import { Check } from "lucide-react";
-import { Button } from "@/components/ui/Button";
+import { CheckoutButton } from "@/components/ui/CheckoutButton";
 import { Container, Section } from "@/components/ui/Container";
 import { cn } from "@/lib/cn";
 import { packages } from "@/lib/content";
+import { slugFromName } from "@/lib/plans";
 
 export function Packages() {
   return (
@@ -85,18 +87,25 @@ export function Packages() {
                   </div>
                 </div>
 
-                <Button
-                  href={`/?interest=${encodeURIComponent(p.name)}#get-started`}
-                  full
+                <CheckoutButton
+                  plan={slugFromName(p.name)}
                   variant={p.featured ? "dark" : "accent"}
                   className={cn("py-[15px]", p.featured && "!bg-[#070707]")}
+                  errorClassName={p.featured ? "text-on-accent" : undefined}
                 >
                   {p.cta}
-                </Button>
+                </CheckoutButton>
               </article>
             );
           })}
         </div>
+
+        <p className="text-sm text-muted">
+          Not sure which package?{" "}
+          <Link href="/#get-started" className="underline underline-offset-4 hover:text-white">
+            Ask us a question
+          </Link>
+        </p>
       </Container>
     </Section>
   );

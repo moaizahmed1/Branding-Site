@@ -122,6 +122,12 @@ export default async function AdminPage({
             >
               View site <ExternalLink size={14} aria-hidden />
             </Link>
+            <Link
+              href="/admin/orders"
+              className="inline-flex items-center rounded-lg px-3 py-2 text-cream transition-colors hover:bg-white/5"
+            >
+              Orders
+            </Link>
             <a
               href="/admin/export.csv"
               className="inline-flex items-center gap-1.5 rounded-lg border border-line px-3 py-2 text-cream transition-colors hover:border-white/30"
